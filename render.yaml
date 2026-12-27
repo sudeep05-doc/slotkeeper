@@ -1,0 +1,17 @@
+# Free hosting on Render. Set DATABASE_URL to a free Neon database: the embedded one
+# needs too much memory for a small server. The app sleeps after 15 quiet minutes and wakes on the next visit.
+services:
+  - type: web
+    name: slotkeeper
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: NODE_VERSION, value: 22.18.0 }
+      - { key: DEMO_MODE, value: "1" }
+      - { key: SESSION_SECRET, generateValue: true }
+      - { key: JOBS_SECRET, generateValue: true }
+      - { key: DATABASE_URL, sync: false }
