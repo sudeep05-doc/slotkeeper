@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLive, type Day, type Slot } from './api';
+import { Icon } from './Art';
 import { addDays, dayPart, useFormat } from './format';
 
 interface Props {
@@ -8,16 +9,18 @@ interface Props {
   load: (from: string, days: number) => Promise<{ days: Day[] }>;
   value: Slot | null;
   onPick: (slot: Slot | null) => void;
-  /** Called when someone else takes the time that was picked */
-  onLost?: (slot: Slot) => void;
 }
 
-export function SlotPicker({ query, load, value, onPick, onLost }: Props) {
+export function SlotPicker({ query, load, value, onPick }: Props) {
   const f = useFormat();
   const today = f.today();
-  const [from, setFrom] = useState(today);
+  const [from, setFrom] = useState(() => {
+    if (!value) return today;
+    const ahead = Math.round((Date.parse(f.dayOf(value.start)) - Date.parse(today)) / 86_400_000);
+    return addDays(today, Math.max(0, Math.floor(ahead / 7)) * 7);
+  });
   const [days, setDays] = useState<Day[] | null>(null);
-  const [chosen, setChosen] = useState('');
+  const [chosen, setChosen] = useState(value ? f.dayOf(value.start) : '');
   const [error, setError] = useState('');
   const picked = useRef(value);
   picked.current = value;
@@ -33,22 +36,17 @@ export function SlotPicker({ query, load, value, onPick, onLost }: Props) {
       setChosen((c) => (days.some((d) => d.date === c && d.slots.length) ? c : (days.find((d) => d.slots.length)?.date ?? days[0]!.date)));
       const p = picked.current;
       const day = p && days.find((d) => d.date === f.dayOf(p.start));
-      if (p && day) {
-        const still = day.slots.find((s) => s.start === p.start);
-        if (!still) {
-          onPick(null);
-          onLost?.(p);
-        } else if (String(still.staff) !== String(p.staff)) onPick(still);
-      }
+      if (p && day && !day.slots.some((s) => s.start === p.start)) onPick(null);
     } catch (e) {
       if (mine === request.current) setError((e as Error).message);
     }
   }, [query, from]);
-
   useEffect(() => { void refresh(); }, [refresh]);
   useLive(refresh);
+  const turn = (n: number) => { setDays(null); setFrom(addDays(from, n)); };
 
   const slots = days?.find((d) => d.date === chosen)?.slots ?? [];
+  const most = Math.max(1, ...(days ?? []).map((d) => d.slots.length));
   const parts = [
     ['Morning', slots.filter((s) => f.minuteOfDay(s.start) < 720)],
     ['Afternoon', slots.filter((s) => f.minuteOfDay(s.start) >= 720 && f.minuteOfDay(s.start) < 1020)],
@@ -56,25 +54,27 @@ export function SlotPicker({ query, load, value, onPick, onLost }: Props) {
   ] as const;
 
   return (
-    <div className="picker">
+    <div className="picker" aria-busy={!days}>
       <div className="picker-top">
-        <strong>{dayPart(from, { day: 'numeric', month: 'short' })} to {dayPart(addDays(from, 6), { day: 'numeric', month: 'short' })}</strong>
+        <strong>{dayPart(from, { day: 'numeric', month: 'long' })} to {dayPart(addDays(from, 6), { day: 'numeric', month: 'long' })}</strong>
         <div className="arrows">
-          <button type="button" onClick={() => setFrom(addDays(from, -7))} disabled={from <= today} aria-label="Earlier week">←</button>
-          <button type="button" onClick={() => setFrom(addDays(from, 7))} disabled={from >= addDays(today, 53)} aria-label="Later week">→</button>
+          <button type="button" onClick={() => turn(-7)} disabled={from <= today} aria-label="Earlier week"><Icon name="left" /></button>
+          <button type="button" onClick={() => turn(7)} disabled={from >= addDays(today, 53)} aria-label="Later week"><Icon name="right" /></button>
         </div>
       </div>
       <div className="days" role="group" aria-label="Day">
         {(days ?? Array.from({ length: 7 }, (_, i) => ({ date: addDays(from, i), slots: [] as Slot[] }))).map((d) => (
-          <button type="button" key={d.date} className="day" aria-pressed={d.date === chosen} disabled={!d.slots.length} onClick={() => setChosen(d.date)}>
-            <span>{dayPart(d.date, { weekday: 'short' })}</span>
+          <button type="button" key={d.date} className="day" aria-pressed={!!days && d.date === chosen} disabled={!d.slots.length} onClick={() => setChosen(d.date)}>
+            <span>{d.date === today ? 'Today' : dayPart(d.date, { weekday: 'short' })}</span>
             <b>{dayPart(d.date, { day: 'numeric' })}</b>
             <small>{!days ? '…' : d.slots.length ? `${d.slots.length} free` : 'None'}</small>
+            <i aria-hidden="true"><i style={{ width: `${(d.slots.length / most) * 100}%` }} /></i>
           </button>
         ))}
       </div>
       {error && <p className="error" role="alert">{error} <button type="button" className="link" onClick={() => void refresh()}>Try again</button></p>}
-      {days && !slots.length && !error && <p className="soft">No times left this week. Try a later week or another person.</p>}
+      {!days && !error && <><p className="sr" role="status">Finding free times</p><div className="times" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <span key={i} className="time ghost" />)}</div></>}
+      {days && !slots.length && !error && <p>No times left this week. <button type="button" className="link" onClick={() => turn(7)}>See the next week</button></p>}
       {parts.filter(([, s]) => s.length).map(([name, list]) => (
         <div key={name} className="part">
           <h3>{name}</h3>
@@ -85,7 +85,7 @@ export function SlotPicker({ query, load, value, onPick, onLost }: Props) {
           </div>
         </div>
       ))}
-      {f.elsewhere && <p className="soft">Times are shown in the studio’s time zone ({f.shop.tz.replace('_', ' ')}).</p>}
+      {f.elsewhere && <p className="soft">Times are in the studio’s time zone ({f.shop.tz.replace('_', ' ')}).</p>}
     </div>
   );
 }

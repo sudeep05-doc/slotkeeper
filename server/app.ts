@@ -84,6 +84,22 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
     res.json({ days });
   });
 
+  // The soonest free time for each service. Worked out once, then kept until something changes.
+  let soonest: { until: number; body: object } | null = null;
+  engine.bus.on('changed', () => { soonest = null; });
+  app.get('/api/next', async (_req, res) => {
+    if (!soonest || soonest.until < engine.now()) {
+      const [[shop], services] = await Promise.all([db.query('SELECT tz FROM shop'), db.query('SELECT id FROM services WHERE active ORDER BY id')]);
+      const from = DateTime.fromMillis(engine.now(), { zone: shop!.tz }).toISODate()!;
+      const next = await Promise.all(services.map(async (s) => {
+        const { days } = await engine.slots({ serviceId: s.id, staffId: 0, from, days: 14 });
+        return { serviceId: s.id, slot: days.flatMap((d) => d.slots)[0] ?? null };
+      }));
+      soonest = { until: engine.now() + 60_000, body: { next } };
+    }
+    res.json(soonest.body);
+  });
+
   // Tells open pages that availability changed. It carries no details about anyone.
   let listeners = 0;
   app.get('/api/events', (req, res) => {
@@ -125,7 +141,7 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
     const lapsed = b.status === 'held' && +b.hold_until <= engine.now();
     const notice = +b.starts_at - engine.now() >= NOTICE_HOURS * 3_600_000;
     res.json({
-      ref: b.ref, status: lapsed ? 'expired' : b.status, startsAt: b.starts_at, endsAt: b.ends_at, holdUntil: b.hold_until, service: b.service, serviceId: b.service_id,
+      minutes: b.minutes, ref: b.ref, status: lapsed ? 'expired' : b.status, startsAt: b.starts_at, endsAt: b.ends_at, holdUntil: b.hold_until, service: b.service, serviceId: b.service_id,
       staff: b.staff, staffId: b.staff_id, name: b.name, price: b.price, deposit: b.deposit, payment: payment?.status ?? null,
       payUrl: b.status === 'held' && !lapsed && payment?.status === 'pending' ? payment.url : null,
       canMove: b.status === 'confirmed' && notice, canCancel: ['held', 'confirmed'].includes(b.status) && +b.starts_at > engine.now(), refundable: notice, emails,
@@ -163,14 +179,14 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
   // ---- built-in test checkout --------------------------------------------
   const demoPayment = async (ref: unknown) => {
     const [p] = await db.query(
-      `SELECT p.*, b.status AS booking_status, b.hold_until, s.name AS service, shop.name AS shop, shop.currency FROM payments p
-       JOIN bookings b ON b.id = p.booking_id JOIN services s ON s.id = b.service_id CROSS JOIN shop WHERE p.provider = 'demo' AND p.provider_ref = $1`, [String(ref)]);
+      `SELECT p.*, b.status AS booking_status, b.hold_until, b.starts_at, b.price, b.staff_id, t.name AS staff, s.name AS service, s.minutes, shop.name AS shop, shop.currency FROM payments p
+       JOIN bookings b ON b.id = p.booking_id JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id CROSS JOIN shop WHERE p.provider = 'demo' AND p.provider_ref = $1`, [String(ref)]);
     if (!p || p.url === '') throw new Problem(404, 'not_found', 'We couldn’t find that payment.');
     return { ...p, back: `/booking/${p.booking_id}/${engine.sign(p.booking_id)}` } as Record<string, any>;
   };
   app.get('/api/demo-pay/:ref', async (req, res) => {
     const p = await demoPayment(req.params.ref);
-    res.json({ amount: p.amount, currency: p.currency, service: p.service, shop: p.shop, holdUntil: p.hold_until, open: p.status === 'pending' && p.booking_status === 'held', back: p.back });
+    res.json({ amount: p.amount, currency: p.currency, service: p.service, minutes: p.minutes, staff: { id: p.staff_id, name: p.staff }, startsAt: p.starts_at, price: p.price, shop: p.shop, holdUntil: p.hold_until, open: p.status === 'pending' && p.booking_status === 'held', back: p.back });
   });
   app.post('/api/demo-pay/:ref', limit(30), async (req, res) => {
     const { card } = z.object({ card: z.enum(['works', 'declined']) }).parse(req.body);
@@ -230,6 +246,15 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
     const q = slotQuery.extend({ ignore: uuid.optional() }).parse(req.query);
     const { days } = await engine.slots({ serviceId: q.service, staffId: q.staff, from: q.from, days: q.days, ignore: q.ignore, admin: true });
     res.json({ days });
+  });
+  admin.get('/search', async (req, res) => {
+    const q = z.string().trim().min(2).max(60).parse(req.query.q).replace(/[\\%_]/g, '\\$&');
+    const found = await db.query(
+      `SELECT b.id, b.ref, b.name, b.status, b.starts_at AS "startsAt", s.name AS service, t.name AS staff FROM bookings b
+       JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id
+       WHERE b.status IN ('held','confirmed','completed','no_show') AND (b.name ILIKE $1 OR b.email ILIKE $1 OR b.ref ILIKE $1)
+       ORDER BY abs(extract(epoch FROM b.starts_at - $2::timestamptz)) LIMIT 12`, [`%${q}%`, new Date(engine.now())]);
+    res.json({ found });
   });
   admin.get('/emails', async (_req, res) => {
     res.json({ emails: await db.query('SELECT id, kind, to_address AS "to", subject, body, created_at AS "createdAt", sent_at AS "sentAt", tries FROM emails ORDER BY id DESC LIMIT 60'), sending: !config.demo && Boolean(config.brevoKey) });

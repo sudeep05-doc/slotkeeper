@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, useLive } from '../api';
 import { addDays, dayPart, minutesText, useFormat } from '../format';
-import { Flower } from '../Frame';
+import { Face, Icon, Logo, Portrait } from '../Art';
 import { DayView, type Item } from './DayView';
 import { Details } from './Details';
 
@@ -12,8 +12,9 @@ export default function Admin() {
   const [data, setData] = useState<any>(null);
   const [out, setOut] = useState(false);
   const [tab, setTab] = useState<'diary' | 'emails'>('diary');
+  const [view, setView] = useState<'day' | 'week'>('day');
   const [open, setOpen] = useState<string | null>(null);
-  const [blocking, setBlocking] = useState(false);
+  const [blocking, setBlocking] = useState<{ staffId: number; at: number } | null>(null);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -32,6 +33,11 @@ export default function Admin() {
     const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
+  useEffect(() => {
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(null); setBlocking(null); } };
+    addEventListener('keydown', close);
+    return () => removeEventListener('keydown', close);
+  }, []);
 
   async function act(work: Promise<unknown>, text: string) {
     try {
@@ -45,64 +51,121 @@ export default function Admin() {
       return false;
     }
   }
+  const visit = (d: string, id: string | null = null) => { setTab('diary'); setView('day'); setDay(d); setOpen(id); setBlocking(null); };
 
   if (out) return <SignIn onDone={load} />;
   if (!data) return <main className="waiting"><p role="status">Opening the diary…</p></main>;
   const items: Item[] = data.bookings;
-  const today = items.filter((b) => f.dayOf(b.startsAt) === day);
+  const shown = items.filter((b) => f.dayOf(b.startsAt) === day);
   const selected = items.find((b) => b.id === open);
   const g = data.figures;
+  const week = Array.from({ length: 7 }, (_, i) => addDays(data.start, i));
+  const step = view === 'day' ? 1 : 7;
 
   return (
     <div className="admin">
-      <header className="admin-top">
-        <Link to="/" className="brand"><Flower />{f.shop.name}</Link>
+      <header className="rail">
+        <Link to="/" className="brand"><Logo /><span>{f.shop.name}</span></Link>
         <nav aria-label="Owner pages">
-          <button aria-pressed={tab === 'diary'} onClick={() => setTab('diary')}>Diary</button>
-          <button aria-pressed={tab === 'emails'} onClick={() => setTab('emails')}>Emails</button>
+          <button aria-pressed={tab === 'diary'} onClick={() => setTab('diary')}><Icon name="calendar" />Diary</button>
+          <button aria-pressed={tab === 'emails'} onClick={() => setTab('emails')}><Icon name="mail" />Emails</button>
         </nav>
-        <button className="link" onClick={async () => { await api('/admin/logout', {}); setOut(true); setData(null); }}>Sign out</button>
+        {f.demo && <p className="rail-note">Everyone trying the demo shares this diary. Names are made up, and it resets daily.</p>}
+        <button className="rail-out" onClick={async () => { await api('/admin/logout', {}); setOut(true); setData(null); }}><Icon name="out" />Sign out</button>
       </header>
-      {f.demo && <aside className="demo-bar" aria-label="About this demo">Everyone trying the demo shares this diary. It resets every day, and all names are made up.</aside>}
-      <main id="main" className="wide">
+      <main id="main">
         {tab === 'emails' ? <Emails /> : (
           <>
-            <div className="week-bar">
-              <h1>{dayPart(day, { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
-              <div className="arrows">
-                <button onClick={() => setDay(addDays(day, -7))} aria-label="Previous week">←</button>
-                <button className="wide-arrow" onClick={() => setDay(f.today())}>Today</button>
-                <button onClick={() => setDay(addDays(day, 7))} aria-label="Next week">→</button>
-              </div>
-              <button className="btn" onClick={() => { setBlocking(true); setOpen(null); }}>Block time</button>
-            </div>
-            <div className="days admin-days" role="group" aria-label="Day">
-              {Array.from({ length: 7 }, (_, i) => addDays(data.start, i)).map((d) => {
-                const n = items.filter((b) => f.dayOf(b.startsAt) === d && b.status !== 'blocked').length;
-                return (
-                  <button key={d} className="day" aria-pressed={d === day} onClick={() => { setDay(d); setOpen(null); }}>
-                    <span>{dayPart(d, { weekday: 'short' })}</span><b>{dayPart(d, { day: 'numeric' })}</b><small>{n}<span> booked</span></small>
-                  </button>
-                );
-              })}
+            <div className="desk-top">
+              <h1>{view === 'day' ? <><span className="near">{/Today|Tomorrow/.test(f.nearDay(atMinute(day, 720, f.shop.tz))) ? `${f.nearDay(atMinute(day, 720, f.shop.tz))}, ` : ''}</span>{dayPart(day, { weekday: 'long', day: 'numeric', month: 'long' })}</> : `${dayPart(data.start, { day: 'numeric', month: 'long' })} to ${dayPart(addDays(data.start, 6), { day: 'numeric', month: 'long' })}`}</h1>
+              <Search onPick={visit} />
+              <button className="btn" onClick={() => { setView('day'); setBlocking({ staffId: data.staff[0].id, at: 780 }); setOpen(null); }}>Block time</button>
             </div>
             <dl className="figures" aria-label="This week">
               <div><dt>Appointments this week</dt><dd>{g.appointments}</dd></div>
-              <div><dt>Value of this week’s bookings</dt><dd>{f.money(g.value)}</dd></div>
+              <div><dt>Value of these bookings</dt><dd>{f.money(g.value)}</dd></div>
               <div><dt>Deposits taken</dt><dd>{f.money(g.deposits)}</dd></div>
               <div><dt>Missed, last 30 days</dt><dd>{g.finished ? `${Math.round((g.missed / g.finished) * 100)}%` : '0%'}<small>{g.missed} of {g.finished}</small></dd></div>
             </dl>
-            <div className={`diary ${selected || blocking ? 'with-panel' : ''}`}>
-              <DayView day={day} items={today} staff={data.staff} hours={data.hours} load={g.byStaff} openId={open}
-                onOpen={(id) => { setOpen(id); setBlocking(false); }}
-                onMove={(b, start, staffId) => act(api(`/admin/bookings/${b.id}/move`, { start, staffId }), `${b.name} moved to ${f.time(start)}`)} />
-              {selected && <Details key={selected.id} b={selected} staff={data.staff} act={act} onClose={() => setOpen(null)} />}
-              {blocking && <Block day={day} staff={data.staff} act={act} onClose={() => setBlocking(false)} />}
+            <div className="desk-nav">
+              <div className="arrows">
+                <button onClick={() => setDay(addDays(day, -step))} aria-label={view === 'day' ? 'Previous day' : 'Previous week'}><Icon name="left" /></button>
+                <button className="now-button" onClick={() => setDay(f.today())}>Today</button>
+                <button onClick={() => setDay(addDays(day, step))} aria-label={view === 'day' ? 'Next day' : 'Next week'}><Icon name="right" /></button>
+              </div>
+              {view === 'day' && (
+                <div className="tabs" role="group" aria-label="Day">
+                  {week.map((d) => {
+                    const n = items.filter((b) => f.dayOf(b.startsAt) === d && b.status !== 'blocked').length;
+                    return <button key={d} aria-pressed={d === day} className={d === f.today() ? 'is-today' : ''} onClick={() => { setDay(d); setOpen(null); }}><span>{dayPart(d, { weekday: 'short' })} <b>{dayPart(d, { day: 'numeric' })}</b></span><small>{n}<span> booked</span></small></button>;
+                  })}
+                </div>
+              )}
+              <div className="switch" role="group" aria-label="View">
+                <button aria-pressed={view === 'day'} onClick={() => setView('day')}>Day</button>
+                <button aria-pressed={view === 'week'} onClick={() => { setView('week'); setOpen(null); setBlocking(null); }}>Week</button>
+              </div>
             </div>
+            {view === 'week' ? <WeekView days={week} items={items} staff={data.staff} onOpen={(b) => visit(f.dayOf(b.startsAt), b.id)} onDay={(d) => visit(d)} /> : (
+              <div className={`diary ${selected || blocking ? 'with-panel' : ''}`}>
+                <DayView day={day} items={shown} staff={data.staff} hours={data.hours} load={g.byStaff} openId={open}
+                  onOpen={(id) => { setOpen(id); setBlocking(null); }} onEmpty={(staffId, at) => { setBlocking({ staffId, at }); setOpen(null); }}
+                  onMove={(b, start, staffId) => act(api(`/admin/bookings/${b.id}/move`, { start, staffId }), `${b.name} moved to ${f.time(start)}`)} />
+                {selected && <Details key={selected.id} b={selected} staff={data.staff} act={act} onClose={() => setOpen(null)} />}
+                {blocking && <Block key={`${blocking.staffId}/${blocking.at}`} day={day} first={blocking} staff={data.staff} act={act} onClose={() => setBlocking(null)} />}
+              </div>
+            )}
           </>
         )}
       </main>
       <div className="toasts" role="status">{toast && <p className={toast.bad ? 'toast bad' : 'toast'}>{toast.text}</p>}</div>
+    </div>
+  );
+}
+
+/** Finds a customer by name, email or reference, in any week. */
+function Search({ onPick }: { onPick: (day: string, id: string) => void }) {
+  const f = useFormat();
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (q.trim().length < 2) return setFound(null);
+    let stale = false;
+    const t = setTimeout(() => api(`/admin/search?q=${encodeURIComponent(q.trim())}`).then((r) => !stale && setFound(r.found), () => !stale && setFound([])), 180);
+    return () => { stale = true; clearTimeout(t); };
+  }, [q]);
+  return (
+    <div className="search" onKeyDown={(e) => e.key === 'Escape' && setQ('')} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setQ(''); }}>
+      <Icon name="search" />
+      <input type="search" aria-label="Find a customer or reference" placeholder="Find a customer" value={q} onChange={(e) => setQ(e.target.value)} />
+      {found && (
+        <div className="found">
+          <p className="sr" role="status">{found.length} found</p>
+          {!found.length && <p>No bookings match “{q.trim()}”.</p>}
+          {found.map((b) => <button key={b.id} onClick={() => { setQ(''); onPick(f.dayOf(b.startsAt), b.id); }}><b>{b.name}</b><span>{f.nearDay(b.startsAt)}, {f.time(b.startsAt)}, {b.service} with {b.staff}</span></button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WeekView({ days, items, staff, onOpen, onDay }: { days: string[]; items: Item[]; staff: any[]; onOpen: (b: Item) => void; onDay: (d: string) => void }) {
+  const f = useFormat();
+  return (
+    <div className="weekview">
+      {days.map((d) => {
+        const list = items.filter((b) => f.dayOf(b.startsAt) === d);
+        return (
+          <section key={d} className={d === f.today() ? 'is-today' : ''} aria-label={dayPart(d, { weekday: 'long', day: 'numeric', month: 'long' })}>
+            <button className="week-day" onClick={() => onDay(d)}>{dayPart(d, { weekday: 'short' })} <b>{dayPart(d, { day: 'numeric' })}</b></button>
+            {!list.length && <p className="soft">Nothing booked</p>}
+            {list.map((b) => {
+              const who = staff.find((s) => s.id === b.staffId);
+              return <button key={b.id} className={`mini ${b.status}`} onClick={() => onOpen(b)}><Face id={b.staffId} name={who.name} size={28} /><b>{f.time(b.startsAt)}</b><span>{b.name}<span className="sr">, {b.service} with {who.name}</span></span></button>;
+            })}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -115,23 +178,24 @@ function SignIn({ onDone }: { onDone: () => void }) {
     try { await api(path, body); onDone(); } catch (e) { setError((e as Error).message); }
   };
   return (
-    <main className="waiting">
-      <div className="panel narrow">
-        <Flower />
+    <div className="door">
+      <Portrait from="xMin" />
+      <main>
+        <Link to="/" className="brand"><Logo />{f.shop.name}</Link>
         <h1>The owner’s diary</h1>
         {f.demo ? (
-          <><p>In the demo, anyone can look around. Move bookings, block time, or mark someone as missed.</p><button className="btn" onClick={() => enter('/admin/demo', {})}>Open the demo diary</button></>
+          <><p className="lead">In the demo, anyone can look around. Move bookings, block time, or mark someone as missed.</p><button className="btn big" onClick={() => enter('/admin/demo', {})}>Open the demo diary</button></>
         ) : (
           <form onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); void enter('/admin/login', Object.fromEntries(new FormData(e.currentTarget))); }}>
             <label>Email<input name="email" type="email" required autoComplete="username" /></label>
             <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
-            <button className="btn">Sign in</button>
+            <button className="btn big">Sign in</button>
           </form>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <Link to="/">Back to booking</Link>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }
 
@@ -153,9 +217,9 @@ function Emails() {
   );
 }
 
-function Block({ day, staff, act, onClose }: { day: string; staff: any[]; act: (w: Promise<unknown>, t: string) => Promise<boolean>; onClose: () => void }) {
+function Block({ day, first, staff, act, onClose }: { day: string; first: { staffId: number; at: number }; staff: any[]; act: (w: Promise<unknown>, t: string) => Promise<boolean>; onClose: () => void }) {
   const f = useFormat();
-  const times = Array.from({ length: 48 }, (_, i) => 480 + i * 15);
+  const times = Array.from({ length: 64 }, (_, i) => 420 + i * 15);
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
@@ -163,10 +227,10 @@ function Block({ day, staff, act, onClose }: { day: string; staff: any[]; act: (
   }
   return (
     <form className="side" onSubmit={save} aria-label="Block time">
-      <div className="side-top"><h2>Block time</h2><button type="button" className="link" onClick={onClose}>Close</button></div>
+      <div className="side-top"><h2>Block time</h2><button type="button" className="shut" aria-label="Close" onClick={onClose}><Icon name="close" /></button></div>
       <p className="soft">Customers won’t be offered this time.</p>
-      <label>Who<select name="staff">{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-      <label>From<select name="at" defaultValue={780}>{times.map((t) => <option key={t} value={t}>{f.time(atMinute(day, t, f.shop.tz))}</option>)}</select></label>
+      <label>Who<select name="staff" defaultValue={first.staffId}>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+      <label>From<select name="at" defaultValue={first.at}>{times.map((t) => <option key={t} value={t}>{f.time(atMinute(day, t, f.shop.tz))}</option>)}</select></label>
       <label>For<select name="minutes" defaultValue={60}>{[15, 30, 45, 60, 90, 120, 180, 240, 480].map((m) => <option key={m} value={m}>{minutesText(m)}</option>)}</select></label>
       <label>Why<select name="reason">{['Lunch', 'Training', 'Leave', 'Personal'].map((r) => <option key={r}>{r}</option>)}</select></label>
       <button className="btn">Block this time</button>

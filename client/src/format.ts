@@ -19,6 +19,12 @@ export function useFormat() {
       return h! * 60 + m!;
     },
     dayOf: (d: string | Date) => isoDay(new Date(d), tz),
+    /** Today, Tomorrow, or a short date */
+    nearDay: (d: string | Date) => {
+      const day = isoDay(new Date(d), tz), today = isoDay(new Date(), tz);
+      return day === today ? 'Today' : day === addDays(today, 1) ? 'Tomorrow' : make({ weekday: 'short', day: 'numeric', month: 'short' })(d);
+    },
+    clockHour: (minutes: number) => `${((Math.floor(minutes / 60) + 11) % 12) + 1}${minutes % 60 ? `:${String(minutes % 60).padStart(2, '0')}` : ''} ${minutes < 720 || minutes === 1440 ? 'AM' : 'PM'}`,
     elsewhere: Intl.DateTimeFormat().resolvedOptions().timeZone !== tz,
   };
 }

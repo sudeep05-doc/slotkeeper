@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent } from 'react';
+import { Face } from '../Art';
 import { minutesText, useFormat } from '../format';
 import { atMinute } from './Admin';
 
@@ -17,10 +18,12 @@ interface Props {
   load: { id: number; booked: number; open: number }[];
   openId: string | null;
   onOpen: (id: string) => void;
+  /** Clicking a free part of the diary */
+  onEmpty: (staffId: number, minute: number) => void;
   onMove: (b: Item, start: string, staffId: number) => Promise<boolean>;
 }
 
-export function DayView({ day, items, staff, hours, load, openId, onOpen, onMove }: Props) {
+export function DayView({ day, items, staff, hours, load, openId, onOpen, onEmpty, onMove }: Props) {
   const f = useFormat();
   const grid = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ b: Item; grab: number; at: number; staffId: number; moved: boolean; x: number; y: number } | null>(null);
@@ -56,6 +59,18 @@ export function DayView({ day, items, staff, hours, load, openId, onOpen, onMove
     setDrag(null);
   };
 
+  /** What each person is doing at this moment. Only makes sense for today. */
+  const doing = (id: number) => {
+    if (now < 0) return null;
+    const at = Date.now();
+    const mine = items.filter((b) => b.staffId === id && b.status !== 'held').sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt));
+    const current = mine.find((b) => +new Date(b.startsAt) <= at && +new Date(b.endsAt) > at);
+    if (current) return `${current.name}, until ${f.time(current.endsAt)}`;
+    const next = mine.find((b) => +new Date(b.startsAt) > at);
+    if (next) return `Next: ${next.name}, ${f.time(next.startsAt)}`;
+    return hours.some((h) => h.staffId === id && h.weekday === weekday && h.closes > now) ? 'Free until close' : 'Not working now';
+  };
+
   return (
     <div className="dayview" ref={grid}>
       <div className="lanes heads">
@@ -65,8 +80,8 @@ export function DayView({ day, items, staff, hours, load, openId, onOpen, onMove
           const share = l.open ? Math.min(100, Math.round((l.booked / l.open) * 100)) : 0;
           return (
             <div key={s.id} className="head">
-              <b>{s.name}</b>
-              <span className="soft">{share}% booked this week</span>
+              <Face id={s.id} name={s.name} size={44} />
+              <span className="head-text"><b>{s.name}</b><span className="soft">{doing(s.id) ?? `${share}% booked`}</span></span>
               <span className="meter" role="meter" aria-label={`${s.name}, share of this week booked`} aria-valuenow={share} aria-valuemin={0} aria-valuemax={100} title={`${minutesText(Math.round(l.booked))} of ${minutesText(l.open)}`}><i style={{ width: `${share}%` }} /></span>
             </div>
           );
@@ -77,7 +92,8 @@ export function DayView({ day, items, staff, hours, load, openId, onOpen, onMove
           {Array.from({ length: (bottom - top) / 60 }, (_, i) => <span key={i} style={{ top: i * 60 * SCALE }}>{f.time(atMinute(day, top + i * 60, f.shop.tz)).replace(':00', '')}</span>)}
         </div>
         {staff.map((s) => (
-          <div key={s.id} className="lane" data-staff={s.id} role="group" aria-label={s.name}>
+          <div key={s.id} className="lane" data-staff={s.id} role="group" aria-label={s.name}
+            onClick={(e) => { if ((e.target as HTMLElement).closest('.item') || suppress.current) return; onEmpty(s.id, Math.min(1365, top + Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / SCALE / 15) * 15)); }}>
             {hours.filter((h) => h.staffId === s.id && h.weekday === weekday).map((h) => <i key={h.opens} className="open-hours" style={{ top: (h.opens - top) * SCALE, height: (h.closes - h.opens) * SCALE }} />)}
             {now >= top && now <= bottom && <i className="now" style={{ top: (now - top) * SCALE }} />}
             {items.filter((b) => (drag?.b.id === b.id ? drag.staffId : b.staffId) === s.id).map((b) => {
@@ -98,6 +114,7 @@ export function DayView({ day, items, staff, hours, load, openId, onOpen, onMove
           </div>
         ))}
       </div>
+      <p className="soft hint"><span className="mouse">Drag a booking to move it. Click an empty space to block it.</span><span className="finger">Tap a booking to change it, or an empty space to block it.</span></p>
       {!hours.some((h) => h.weekday === weekday) && <p className="soft">The studio is closed on this day.</p>}
     </div>
   );

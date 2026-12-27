@@ -60,6 +60,23 @@ test('the public demo never stores what visitors type', async () => {
   const all = JSON.stringify([await demo.engine.db.query('SELECT * FROM bookings'), await demo.engine.db.query('SELECT * FROM emails')]);
   assert.doesNotMatch(all, /Real Person|real@example|my secret/i);
 });
+test('the soonest time for each service is offered, and updates after a booking', async () => {
+  const next = async () => ((await (await fetch(`${D}/next`)).json()) as any).next as any[];
+  const before = await next();
+  assert.equal(before.length, 5);
+  const first = before[0].slot;
+  for (const staffId of first.staff) assert.equal((await post(`${D}/bookings`, form(first.start, { staffId }))).status, 201);
+  assert.notEqual((await next())[0].slot.start, first.start);
+});
+test('the owner can search, and symbols are treated as plain text', async () => {
+  const door = await post(`${D}/admin/demo`);
+  const cookie = door.headers.get('set-cookie')!.split(';')[0]!;
+  const find = async (q: string) => ((await (await fetch(`${D}/admin/search?q=${encodeURIComponent(q)}`, { headers: { cookie } })).json()) as any).found;
+  assert.ok((await find('ishaan')).every((b: any) => b.name === 'Ishaan Rao'));
+  assert.ok((await find('ishaan')).length > 0);
+  assert.equal((await find('%%')).length, 0);
+  assert.equal((await fetch(`${D}/admin/search?q=ishaan`)).status, 401);
+});
 test('Stripe events need a valid signature', async () => {
   const b: any = await (await post(`${L}/bookings`, form(wed('14:15'), { email: 's@example.com' }))).json();
   const event = { id: 'evt_http', object: 'event', type: 'checkout.session.completed', data: { object: { id: b.payUrl.replace('/pay/', ''), payment_status: 'paid', payment_intent: 'pi_1' } } };

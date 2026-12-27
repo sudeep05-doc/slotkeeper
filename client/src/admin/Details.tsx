@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Slot } from '../api';
+import { Icon } from '../Art';
 import { useFormat } from '../format';
 import type { Item } from './DayView';
 
@@ -27,7 +28,7 @@ export function Details({ b, staff, act, onClose }: { b: Item; staff: { id: numb
   if (b.status === 'blocked') {
     return (
       <aside className="side" aria-label="Blocked time">
-        <div className="side-top"><h2 tabIndex={-1} ref={heading}>{b.name}</h2><button className="link" onClick={onClose}>Close</button></div>
+        <div className="side-top"><h2 tabIndex={-1} ref={heading}>{b.name}</h2><button className="shut" aria-label="Close" onClick={onClose}><Icon name="close" /></button></div>
         <p>{f.time(b.startsAt)} to {f.time(b.endsAt)}</p>
         <button className="btn quiet" onClick={async () => { if (await act(api(`/admin/blocks/${b.id}`, undefined, 'DELETE'), 'Time opened again')) onClose(); }}>Open this time again</button>
       </aside>
@@ -35,9 +36,9 @@ export function Details({ b, staff, act, onClose }: { b: Item; staff: { id: numb
   }
   return (
     <aside className="side" aria-label={`Booking for ${b.name}`}>
-      <div className="side-top"><h2 tabIndex={-1} ref={heading}>{b.name}</h2><button className="link" onClick={onClose}>Close</button></div>
+      <div className="side-top"><h2 tabIndex={-1} ref={heading}>{b.name}</h2><button className="shut" aria-label="Close" onClick={onClose}><Icon name="close" /></button></div>
+      <p className="side-when"><b>{f.time(b.startsAt)}</b>{f.longDay(b.startsAt)}, until {f.time(b.endsAt)}</p>
       <dl>
-        <div><dt>When</dt><dd>{f.time(b.startsAt)} to {f.time(b.endsAt)}</dd></div>
         <div><dt>Service</dt><dd>{b.service}</dd></div>
         <div><dt>Deposit</dt><dd>{f.money(b.deposit)} {({ paid: 'paid', pending: 'being paid' } as any)[b.payment ?? ''] ?? ''}</dd></div>
         <div><dt>To pay</dt><dd>{f.money(b.price - (b.payment === 'paid' ? b.deposit : 0))}</dd></div>

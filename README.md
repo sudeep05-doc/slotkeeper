@@ -13,7 +13,7 @@ npm install
 npm run start:local
 ```
 
-Open http://localhost:8787 to book, `/admin` for the owner's diary, and `/race` to try to double-book it.
+Open http://localhost:8787 to book in three steps (service, time, pay), `/admin` for the owner's diary with its day view, week view and customer search, and `/race` to try to double-book it.
 
 | Command | What it does |
 | --- | --- |
