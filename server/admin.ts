@@ -14,8 +14,11 @@ export async function week(db: Db, from: string, now: number) {
        FROM bookings b LEFT JOIN services s ON s.id = b.service_id
        WHERE b.starts_at >= $1 AND b.starts_at < $2 AND b.status NOT IN ('cancelled','expired') AND (b.status <> 'held' OR b.hold_until > $3)
        ORDER BY b.starts_at`, [start.toJSDate(), end.toJSDate(), new Date(now)]),
-    db.query('SELECT * FROM staff ORDER BY id'),
-    db.query('SELECT staff_id AS "staffId", weekday, opens, closes FROM hours ORDER BY weekday, opens'),
+    db.query(
+      `SELECT id, name, title, active FROM staff t WHERE active
+         OR EXISTS (SELECT 1 FROM bookings b WHERE b.staff_id = t.id AND b.starts_at >= $1 AND b.starts_at < $2 AND b.status NOT IN ('cancelled','expired','held')) ORDER BY id`,
+      [start.toJSDate(), end.toJSDate()]),
+    db.query('SELECT staff_id AS "staffId", weekday, opens, closes FROM hours WHERE staff_id IN (SELECT id FROM staff WHERE active) ORDER BY weekday, opens'),
     db.query(
       `SELECT count(*) FILTER (WHERE status = 'no_show')::int AS missed, count(*)::int AS total FROM bookings
        WHERE status IN ('completed','no_show') AND starts_at > $1 AND starts_at <= $2`, [new Date(now - 30 * 86_400_000), new Date(now)]),

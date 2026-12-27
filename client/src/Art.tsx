@@ -79,7 +79,7 @@ export function Face({ id, name, size = 52 }: { id: number; name: string; size?:
   };
   const l = looks[name];
   if (id === 0) return <svg className="face" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="#e3ede5" /><Bloom x={32} y={32} r={19} /></svg>;
-  if (!l) return <span className="face initial" style={{ width: size, height: size }} aria-hidden="true">{name.slice(0, 1)}</span>;
+  if (!l) return <span className="face initial" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">{name.slice(0, 1)}</span>;
   return (
     <svg className="face" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
       <circle cx="32" cy="32" r="32" fill={l.bg} />{l.hair}
@@ -94,6 +94,7 @@ export function Face({ id, name, size = 52 }: { id: number; name: string; size?:
 const ICONS = {
   check: 'M5 12.500 10 17.500 19 7', clock: 'M12 7v5l3.500 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', calendar: 'M4 9h16M8 3v4M16 3v4M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z',
   mail: 'M4 6h16v12H4zM4 7l8 6 8-6', left: 'M14.500 5.500 8 12l6.500 6.500', right: 'M9.500 5.500 16 12l-6.500 6.500', search: 'M20 20l-4.500-4.500M17 10.500a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0Z', lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z', close: 'M6 6l12 12M18 6 6 18', out: 'M14 5H6v14h8M11 12h9M17 9l3 3-3 3',
+  sliders: 'M4 7h8M18 7h2M4 17h2M12 17h8M18 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM12 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z', plus: 'M12 5v14M5 12h14', down: 'M5.500 9.500 12 16l6.500-6.500',
 };
 export function Icon({ name, size = 20 }: { name: keyof typeof ICONS; size?: number }) {
   return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;

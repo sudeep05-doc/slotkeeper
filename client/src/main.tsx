@@ -3,7 +3,7 @@ import '@fontsource-variable/gabarito';
 import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
-import { api, type Shop } from './api';
+import { api, useLive, type Shop } from './api';
 import { ShopContext } from './format';
 import { Frame } from './Frame';
 import { Book } from './pages/Book';
@@ -25,9 +25,10 @@ function App() {
   const [failed, setFailed] = useState('');
   const load = () => { setFailed(''); api<Shop>('/shop').then((s) => { document.title = s.shop.name; setShop(s); }, (e) => setFailed(e.message)); };
   useEffect(load, []);
+  useLive(load, 'settings');
   if (!shop) return <main className="waiting">{failed ? <><p role="alert">{failed}</p><button className="btn" onClick={load}>Try again</button></> : <p role="status">Opening the diary…</p>}</main>;
   return (
-    <ShopContext value={shop}>
+    <ShopContext value={{ ...shop, reload: load }}>
       <BrowserRouter>
         <ScrollTop />
         <Suspense fallback={<main className="waiting"><p role="status">Opening…</p></main>}>

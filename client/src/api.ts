@@ -36,20 +36,48 @@ export async function api<T = any>(path: string, body?: unknown, method = body =
   return data;
 }
 
-/** Runs the callback whenever anyone's booking changes availability. */
-export function useLive(refresh: () => void) {
+type News = 'booking' | 'settings';
+const listeners = new Set<(what: News) => void>();
+let source: EventSource | null = null;
+let missed = false;
+
+/**
+ * One connection for the whole page, and none while the tab is hidden: browsers only
+ * allow about six per site across all tabs, and a free host can only sleep once nobody is connected.
+ */
+function connect() {
+  if (!listeners.size || document.hidden) {
+    if (source) missed = true;
+    source?.close();
+    source = null;
+    return;
+  }
+  if (source) return;
+  source = new EventSource('/api/events');
+  source.onmessage = (e) => listeners.forEach((l) => l(e.data));
+  source.onerror = () => { missed = true; };
+  // Something may have changed while disconnected, so check everything.
+  source.onopen = () => { if (missed) listeners.forEach((l) => l('settings')); missed = false; };
+}
+document.addEventListener('visibilitychange', connect);
+
+function listen(fn: (what: News) => void) {
+  listeners.add(fn);
+  connect();
+  return () => { listeners.delete(fn); connect(); };
+}
+
+/** Runs the callback when a booking or a setting changes, or only for settings. */
+export function useLive(refresh: () => void, only?: 'settings') {
   const latest = useRef(refresh);
   latest.current = refresh;
   useEffect(() => {
-    const source = new EventSource('/api/events');
     let timer: ReturnType<typeof setTimeout>;
-    source.onmessage = () => {
+    const stop = listen((what) => {
+      if (only && what !== only) return;
       clearTimeout(timer);
       timer = setTimeout(() => latest.current(), 150 + Math.random() * 250);
-    };
-    return () => {
-      clearTimeout(timer);
-      source.close();
-    };
+    });
+    return () => { clearTimeout(timer); stop(); };
   }, []);
 }

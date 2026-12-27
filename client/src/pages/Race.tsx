@@ -30,7 +30,7 @@ export function Race() {
           <button className="btn big" onClick={run} disabled={state === 'running'}>{state === 'running' ? 'Racing…' : r ? 'Race again' : 'Send 50 requests'}</button>
           {error && <p className="error" role="alert">{error}</p>}
           <p className="race-result" role="status">
-            {r && <><b>{won} booked, {50 - won} turned away.</b> Everyone wanted {f.time(r.start)} on {f.longDay(r.start)} with {f.staff.find((s) => s.id === r.staffId)?.name}. All 50 had an answer within {Math.max(...r.results.map((x: any) => x.ms))} ms, and the winning test booking was then removed.</>}
+            {r && <><b>{won} booked, {50 - won} turned away.</b> Everyone wanted {f.time(r.start)} on {f.longDay(r.start)} with {f.staff.find((s) => s.id === r.staffId)?.name ?? 'one person'}. All 50 had an answer within {Math.max(...r.results.map((x: any) => x.ms))} ms, and the winning test booking was then removed.</>}
           </p>
         </div>
         <div className="race" aria-hidden="true">

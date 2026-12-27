@@ -17,26 +17,52 @@ const staff: [number, string, string, number[], number[]][] = [
 ];
 export const people = ['Ishaan Rao', 'Leela Nair', 'Tom Baker', 'Farah Khan', 'Nikhil Sen', 'Grace Lim', 'Omar Aziz', 'Pooja Iyer', 'Ben Carter', 'Sana Mirza', 'Rohan Das', 'Elena Costa'];
 
-/** Fills an empty shop with sample staff, services and (for the demo) a fortnight of bookings. */
-export async function seed(sql: Sql, now = Date.now(), withBookings = true): Promise<void> {
-  await sql.query('DELETE FROM emails');
-  await sql.query('DELETE FROM payments');
-  await sql.query('DELETE FROM bookings');
+/**
+ * In the public demo everyone shares one studio, so nothing typed by a visitor is stored.
+ * New names come from this list instead.
+ */
+export const ideas = {
+  services: [
+    ...services.map((s) => ({ name: s[1] as string, about: s[2] as string })),
+    { name: 'Blow-dry and style', about: 'A wash, a blow-dry and a style that holds.' },
+    { name: 'Root touch-up', about: 'Fresh colour where it has grown out.' },
+    { name: 'Head massage', about: 'Warm oil and a slow half hour.' },
+    { name: 'Fringe trim', about: 'A quick tidy between cuts.' },
+    { name: 'Bridal hair', about: 'A trial first, then the day itself.' },
+  ],
+  people: [...staff.map((s) => s[1]), 'Kabir', 'Noor', 'Elise', 'Samuel'],
+  titles: ['Stylist', 'Senior stylist', 'Colour specialist', 'Barber', 'Trainee'],
+};
+
+/** Puts the sample services, team and hours back. Bookings are kept. */
+export async function seedSettings(sql: Sql): Promise<void> {
   await sql.query('DELETE FROM staff_services');
   await sql.query('DELETE FROM hours');
-  await sql.query('DELETE FROM services');
-  await sql.query('DELETE FROM staff');
-  await sql.query('DELETE FROM shop');
-  await sql.query(`INSERT INTO shop (name, tz, currency, seeded_at) VALUES ('Marigold Hair Studio', $1, 'INR', $2)`, [TZ, new Date(now)]);
-  for (const s of services) await sql.query('INSERT INTO services (id,name,about,minutes,buffer,price,deposit) VALUES ($1,$2,$3,$4,$5,$6,$7)', s);
+  await sql.query('DELETE FROM services s WHERE id > $1 AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.service_id = s.id)', [services.length]);
+  await sql.query('DELETE FROM staff s WHERE id > $1 AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.staff_id = s.id)', [staff.length]);
+  await sql.query('UPDATE services SET active = false');
+  await sql.query('UPDATE staff SET active = false');
+  for (const s of services) {
+    await sql.query(
+      `INSERT INTO services (id,name,about,minutes,buffer,price,deposit) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (id) DO UPDATE SET name = $2, about = $3, minutes = $4, buffer = $5, price = $6, deposit = $7, active = true`, s);
+  }
   for (const [id, name, title, does, days] of staff) {
-    await sql.query('INSERT INTO staff VALUES ($1,$2,$3)', [id, name, title]);
+    await sql.query('INSERT INTO staff (id,name,title) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET name = $2, title = $3, active = true', [id, name, title]);
     for (const s of does) await sql.query('INSERT INTO staff_services VALUES ($1,$2)', [id, s]);
     for (const d of days) {
       await sql.query('INSERT INTO hours VALUES ($1,$2,600,810)', [id, d]);
       await sql.query('INSERT INTO hours VALUES ($1,$2,855,1140)', [id, d]);
     }
   }
+  await sql.query('UPDATE shop SET settings_at = NULL');
+}
+
+/** Fills an empty shop with sample staff, services and (for the demo) a fortnight of bookings. */
+export async function seed(sql: Sql, now = Date.now(), withBookings = true): Promise<void> {
+  for (const table of ['emails', 'payments', 'bookings', 'staff_services', 'hours', 'services', 'staff', 'shop']) await sql.query(`DELETE FROM ${table}`);
+  await sql.query(`INSERT INTO shop (name, tz, currency, seeded_at) VALUES ('Marigold Hair Studio', $1, 'INR', $2)`, [TZ, new Date(now)]);
+  await seedSettings(sql);
 
   if (!withBookings) return;
 

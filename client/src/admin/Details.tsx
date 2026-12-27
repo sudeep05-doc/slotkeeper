@@ -57,7 +57,7 @@ export function Details({ b, staff, act, onClose }: { b: Item; staff: { id: numb
         <form className="mover" onSubmit={(e) => { e.preventDefault(); void act(api(`/admin/bookings/${b.id}/move`, { start, staffId: who }), `${b.name} moved to ${f.time(start)}`).then((ok) => ok && onClose()); }}>
           <h3>Move it</h3>
           <label>Day<input type="date" value={day} min={f.today()} onChange={(e) => e.target.value && setDay(e.target.value)} /></label>
-          <label>With<select value={who} onChange={(e) => setWho(Number(e.target.value))}>{staff.filter((s) => f.staff.find((x) => x.id === s.id)?.services.includes(b.serviceId!)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label>With<select value={who} onChange={(e) => setWho(Number(e.target.value))}>{staff.filter((s) => s.id === b.staffId || f.staff.find((x) => x.id === s.id)?.services.includes(b.serviceId!)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           <label>Time<select value={start} onChange={(e) => setStart(e.target.value)} disabled={!slots?.length}><option value="">{!slots ? 'Checking…' : slots.length ? 'Choose a time' : 'Nothing free'}</option>{slots?.map((s) => <option key={s.start} value={s.start}>{f.time(s.start)}</option>)}</select></label>
           <button className="btn" disabled={!start}>Move booking</button>
         </form>

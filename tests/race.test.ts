@@ -1,10 +1,12 @@
 // Runs against a real PostgreSQL server with real parallel connections.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import EmbeddedPostgres from 'embedded-postgres';
+import { createApp } from '../server/app.ts';
 import { openDb, type Db } from '../server/db.ts';
 import { kit, wed } from './kit.ts';
 
@@ -79,4 +81,36 @@ test('two bookings moved to one free time: only one moves', async () => {
   assert.equal(won, 1);
   assert.deepEqual(codes, ['taken', 'taken']);
   assert.equal(await overlaps(), 0);
+});
+
+test('nobody ends up booked with a person who is removed while the booking is being saved', { timeout: 20_000 }, async (t) => {
+  const k = await fresh();
+  const server = createApp(k.engine, undefined, { limits: false, dist: 'no-such-folder' }).listen(0);
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  await new Promise((ok) => server.once('listening', ok));
+  const url = `http://localhost:${(server.address() as AddressInfo).port}/api/admin`;
+  const door = await fetch(`${url}/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'owner@example.com', password: 'test-password-1' }) });
+  const headers = { cookie: door.headers.get('set-cookie')!.split(';')[0]! };
+  // An old visit, so removing Dev puts them away instead of deleting them.
+  await db.query(`INSERT INTO bookings (ref, staff_id, service_id, status, starts_at, ends_at, busy_until) VALUES ('OLD', 2, 1, 'completed', '2026-12-01T10:00Z', '2026-12-01T11:00Z', '2026-12-01T11:00Z')`);
+  const waiting = async (n: number) => {
+    for (let i = 0; i < 200; i++) {
+      if ((await db.query('SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE NOT granted'))[0]!.n >= n) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.fail(`expected ${n} waiting`);
+  };
+  let booking!: Promise<unknown>, removal!: Promise<Response>;
+  // Holding Dev's row stops the booking after it has seen that Dev is free, but before it is saved.
+  await db.tx(async (sql) => {
+    await sql.query('SELECT 1 FROM staff WHERE id = 2 FOR UPDATE');
+    booking = k.book(wed('10:00'));
+    await waiting(1);
+    removal = fetch(`${url}/staff/2`, { method: 'DELETE', headers });
+    await waiting(2);
+  });
+  await booking;
+  const refused = await removal;
+  assert.deepEqual([refused.status, ((await refused.json()) as any).code], [409, 'has_bookings']);
+  assert.equal((await db.query('SELECT active FROM staff WHERE id = 2'))[0]!.active, true);
 });

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { Shop } from './api';
 
-export const ShopContext = createContext<Shop>(null!);
+export const ShopContext = createContext<Shop & { reload: () => void }>(null!);
 
 /** All dates and money are shown the shop's way, wherever the visitor is. */
 export function useFormat() {
@@ -13,6 +13,7 @@ export function useFormat() {
     time: (d: string | Date) => new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date(d)),
     longDay: make({ weekday: 'long', day: 'numeric', month: 'long' }),
     money: (n: number) => new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en', { style: 'currency', currency, maximumFractionDigits: n % 100 ? 2 : 0 }).format(n / 100),
+    symbol: new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en', { style: 'currency', currency }).formatToParts(0).find((p) => p.type === 'currency')!.value,
     today: () => isoDay(new Date(), tz),
     minuteOfDay: (d: string | Date) => {
       const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(d)).split(':').map(Number);

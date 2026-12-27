@@ -29,6 +29,16 @@ export function Book() {
   const person = f.staff.find((s) => s.id === staffId) ?? null;
   const team = f.staff.filter((s) => !service || s.services.includes(service.id));
 
+  // The studio can change things while someone is choosing.
+  const version = service ? `${service.id}/${service.price}/${service.deposit}/${service.minutes}` : '';
+  const seen = useRef('');
+  useEffect(() => {
+    if (serviceId && !service) { setServiceId(null); setSlot(null); setNotice('That service isn’t offered any more. Please pick another.'); }
+    if (staffId && !person) setStaffId(0);
+    if (service && slot && seen.current !== version && seen.current.startsWith(`${service.id}/`)) setError(new ApiError('The studio just updated this service. Check the new details, then continue.', 'changed'));
+    seen.current = version;
+  }, [version, person]);
+
   // The step lives in the address, so the phone's back button goes back one step.
   const asked = params.get('step') as Step | null;
   const step: Step = !service ? 'service' : asked === 'confirm' && slot ? 'confirm' : asked === 'time' || asked === 'confirm' ? 'time' : 'service';
@@ -48,7 +58,7 @@ export function Book() {
     loadNext();
     if (step !== 'confirm' || !slot || !service || sending.current) return;
     const { days } = await api<{ days: Day[] }>(`/slots?service=${service.id}&staff=${staffId}&from=${f.dayOf(slot.start)}&days=1`).catch(() => ({ days: [] as Day[] }));
-    if (days[0] && !days[0].slots.some((s) => s.start === slot.start) && !sending.current) lose(`${f.time(slot.start)} was just taken by someone else. Here’s what’s still free.`);
+    if (days[0] && !days[0].slots.some((s) => s.start === slot.start) && !sending.current) lose(`${f.time(slot.start)} is no longer free. Here’s what’s left.`);
   });
 
   const pickService = (id: number) => {
@@ -78,7 +88,7 @@ export function Book() {
     setError(null);
     try {
       const b = await api('/bookings', {
-        serviceId: service.id, staffId, start: slot.start, requestKey: key.current,
+        serviceId: service.id, staffId, start: slot.start, requestKey: key.current, expect: { price: service.price, deposit: service.deposit, minutes: service.minutes },
         ...(f.demo ? { name: 'Demo guest', email: 'guest@example.com' } : { name: data.name, email: data.email, phone: data.phone, note: data.note }),
       });
       if (!b.payUrl) go(`/booking/${b.id}/${b.sig}?new=1`);
@@ -89,7 +99,10 @@ export function Book() {
       setBusy(false);
       const problem = err as ApiError;
       if (problem.code === 'taken') lose(problem.message);
-      else setError(problem);
+      else {
+        setError(problem);
+        if (['changed', 'no_service'].includes(problem.code)) f.reload();
+      }
     }
   }
 
@@ -120,6 +133,8 @@ export function Book() {
       <div className="booking">
         <div className="steps">
           <StepBox id="service" n={1} title="What would you like?" open={step === 'service'} done={step !== 'service' && service ? <><b>{service.name}</b>{f.money(service.price)}</> : null} onEdit={() => show('service')}>
+            {step === 'service' && notice && <p className="notice" role="alert">{notice}</p>}
+            {!f.services.length && <p>Online booking is closed for the moment. Please check back soon.</p>}
             <div className="services">
               {f.services.map((s) => (
                 <button key={s.id} className="service" aria-pressed={s.id === serviceId} onClick={() => pickService(s.id)}>

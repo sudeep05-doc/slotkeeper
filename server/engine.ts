@@ -5,7 +5,7 @@ import type { Config } from './config.ts';
 import { isTaken, type Db, type Row, type Sql } from './db.ts';
 import { queueMail, type Send } from './mail.ts';
 import type { PaymentProvider } from './payments.ts';
-import { newRef, seed } from './seed.ts';
+import { newRef, seed, seedSettings } from './seed.ts';
 import { freeSlots } from './slots.ts';
 
 export const HOLD_MINUTES = 10;
@@ -38,6 +38,8 @@ export interface NewBooking {
   phone: string;
   note: string;
   requestKey: string;
+  /** What the customer was shown. If the studio has changed it since, they are asked to look again. */
+  expect?: { price: number; deposit: number; minutes: number };
 }
 export interface Deps {
   db: Db;
@@ -47,7 +49,8 @@ export interface Deps {
   now?: () => number;
 }
 
-const FULL = `SELECT b.*, coalesce(s.name, b.name) AS service, s.minutes, s.buffer, t.name AS staff, shop.name AS shop, shop.tz, shop.currency,
+const FULL = `SELECT b.*, coalesce(s.name, b.name) AS service, t.name AS staff, t.active AS staff_active,
+  (extract(epoch FROM b.ends_at - b.starts_at) / 60)::int AS minutes, (extract(epoch FROM b.busy_until - b.ends_at) / 60)::int AS buffer, shop.name AS shop, shop.tz, shop.currency,
   EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id AND p.status = 'paid') AS paid
   FROM bookings b JOIN staff t ON t.id = b.staff_id LEFT JOIN services s ON s.id = b.service_id CROSS JOIN shop`;
 
@@ -65,13 +68,21 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
     if (a.length !== b.length || !timingSafeEqual(a, b)) throw missing();
   };
 
+  // Bookings share this lock and the settings page takes it alone, so a service or a
+  // person can't change halfway through a booking. Always taken first.
+  const settled = (sql: Sql) => sql.query('SELECT 1 FROM shop FOR SHARE');
+
   // ---- availability ------------------------------------------------------
   async function availability(sql: Sql, q: { serviceId: number; staffId: number; from: string; days: number; ignore?: string; admin?: boolean }) {
-    const [service] = await sql.query('SELECT * FROM services WHERE id = $1 AND (active OR $2)', [q.serviceId, Boolean(q.admin)]);
+    const [service] = await sql.query('SELECT * FROM services WHERE id = $1 AND (active OR $2)', [q.serviceId, Boolean(q.admin || q.ignore)]);
+    // Someone moving a booking keeps the length and the person they booked, even if the studio has changed the service since.
+    const [own] = q.ignore ? await sql.query(`${FULL} WHERE b.id = $1`, [q.ignore]) : [];
+    if (service && own) Object.assign(service, { minutes: own.minutes, buffer: own.buffer });
     const [shop] = await sql.query('SELECT * FROM shop');
     if (!service || !shop) throw new Problem(404, 'no_service', 'That service isn’t available.');
     const staff = await sql.query(
-      `SELECT staff_id AS id FROM staff_services WHERE service_id = $1 AND ($2 = 0 OR staff_id = $2) ORDER BY 1`, [q.serviceId, q.staffId]);
+      `SELECT id FROM staff t WHERE active AND ($2 = 0 OR id = $2)
+         AND (id = $3 OR EXISTS (SELECT 1 FROM staff_services o WHERE o.staff_id = t.id AND o.service_id = $1)) ORDER BY 1`, [q.serviceId, q.staffId, own?.staff_id ?? 0]);
     const ids = staff.map((s) => s.id as number);
     const first = DateTime.fromISO(q.from, { zone: shop.tz }).startOf('day');
     if (!first.isValid) throw new Problem(400, 'bad_date', 'That date isn’t valid.');
@@ -123,6 +134,7 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
   async function book(input: NewBooking): Promise<{ id: string; sig: string; payUrl: string | null }> {
     const start = +new Date(input.start);
     const booking = await db.tx(async (sql) => {
+      await settled(sql);
       const again = async () => (await sql.query('SELECT * FROM bookings WHERE request_key = $1', [input.requestKey]))[0];
       const before = await again();
       if (before) return before;
@@ -131,6 +143,10 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
       if (!config.demo && open!.n >= 3) throw new Problem(429, 'too_many_holds', 'You already have unpaid bookings waiting. Finish or cancel one first.');
 
       const { service, ids } = await whoIsFree(sql, input.serviceId, input.staffId, start);
+      const seen = input.expect;
+      if (seen && (seen.price !== service.price || seen.deposit !== service.deposit || seen.minutes !== service.minutes)) {
+        throw new Problem(409, 'changed', 'The studio just updated this service. Check the new details, then continue.');
+      }
       if (!ids.length) throw taken();
       // "Anyone" goes to whoever has the lightest day.
       const load = await sql.query(
@@ -189,6 +205,7 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
    */
   async function paid(providerRef: string, chargeRef: string | null, eventId?: string): Promise<'confirmed' | 'refunded' | 'ignored'> {
     const outcome = await db.tx(async (sql) => {
+      await settled(sql);
       if (eventId) {
         const fresh = await sql.query('INSERT INTO webhook_events (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id', [eventId]);
         if (!fresh.length) return 'ignored' as const;
@@ -200,7 +217,7 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
       if (!['pending', 'void'].includes(p!.status)) return 'ignored' as const;
 
       let won = false;
-      if (b.status === 'held' || (b.status === 'expired' && +b.starts_at > now())) {
+      if (b.status === 'held' || (b.status === 'expired' && +b.starts_at > now() && b.staff_active)) {
         // Paid after the hold ran out: take the slot back if nobody else has it.
         await sql.query('SAVEPOINT retake');
         try {
@@ -241,6 +258,7 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
     const start = +new Date(startIso);
     try {
       await db.tx(async (sql) => {
+        await settled(sql);
         const b = await lock(sql, id);
         if (b.status !== 'confirmed') throw new Problem(409, 'not_active', 'Only confirmed bookings can be moved.');
         if (by === 'customer' && +b.starts_at - now() < NOTICE_HOURS * HOUR) {
@@ -275,8 +293,9 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
   async function block(staffId: number, startIso: string, minutes: number, reason: string) {
     const start = +new Date(startIso);
     const rows = await db.tx(async (sql) => {
+      await settled(sql);
       await releaseOldHolds(sql);
-      const [person] = await sql.query('SELECT id FROM staff WHERE id = $1', [staffId]);
+      const [person] = await sql.query('SELECT id FROM staff WHERE id = $1 AND active', [staffId]);
       if (!person) throw new Problem(404, 'no_staff', 'That person isn’t on the team.');
       const end = new Date(start + minutes * MIN);
       return sql.query(
@@ -347,11 +366,18 @@ export function createEngine({ db, config, provider, send, now = Date.now }: Dep
   }
 
   async function setUp() {
-    const [shop] = await db.query('SELECT seeded_at FROM shop');
+    const [shop] = await db.query('SELECT seeded_at, settings_at FROM shop');
     const stale = config.demo && shop && now() - +shop.seeded_at > 24 * HOUR;
     if (!shop || stale) {
       await db.tx((sql) => seed(sql, now(), config.demo));
-      changed();
+      bus.emit('changed', 'settings');
+    } else if (config.demo && shop.settings_at && now() - +shop.settings_at > HOUR) {
+      // One visitor's experiments shouldn't be the next visitor's first impression.
+      await db.tx(async (sql) => {
+        await sql.query('SELECT 1 FROM shop FOR UPDATE');
+        await seedSettings(sql);
+      });
+      bus.emit('changed', 'settings');
     }
   }
 

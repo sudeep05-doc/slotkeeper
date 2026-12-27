@@ -11,6 +11,7 @@ import { week } from './admin.ts';
 import { createAuth } from './auth.ts';
 import { HOLD_MINUTES, NOTICE_HOURS, Problem, type Engine } from './engine.ts';
 import { people } from './seed.ts';
+import { settingsRoutes } from './settings.ts';
 
 const uuid = z.uuid();
 const id = z.coerce.number().int().positive().max(1e6);
@@ -24,6 +25,7 @@ const newBooking = z.object({
   email: z.email('Check your email address.').max(160).transform((e) => e.toLowerCase()),
   phone: z.string().trim().max(30).default(''),
   note: z.string().trim().max(400).default(''),
+  expect: z.object({ price: z.number().int(), deposit: z.number().int(), minutes: z.number().int() }).optional(),
 });
 const REASONS = ['Lunch', 'Training', 'Leave', 'Personal'] as const;
 
@@ -67,10 +69,12 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
   app.get('/api/shop', async (_req, res) => {
     const [[shop], services, staff, offers, hours] = await Promise.all([
       db.query('SELECT name, tz, currency FROM shop'),
-      db.query('SELECT id, name, about, minutes, price, deposit FROM services WHERE active ORDER BY id'),
-      db.query('SELECT id, name, title FROM staff ORDER BY id'),
+      db.query(
+        `SELECT id, name, about, minutes, price, deposit FROM services s WHERE active
+           AND EXISTS (SELECT 1 FROM staff_services o JOIN staff t ON t.id = o.staff_id WHERE o.service_id = s.id AND t.active) ORDER BY id`),
+      db.query('SELECT id, name, title FROM staff WHERE active ORDER BY id'),
       db.query('SELECT staff_id, service_id FROM staff_services'),
-      db.query('SELECT weekday, min(opens) AS opens, max(closes) AS closes FROM hours GROUP BY 1 ORDER BY 1'),
+      db.query('SELECT weekday, min(opens) AS opens, max(closes) AS closes FROM hours WHERE staff_id IN (SELECT id FROM staff WHERE active) GROUP BY 1 ORDER BY 1'),
     ]);
     res.json({
       shop, services, hours, demo: config.demo, holdMinutes: HOLD_MINUTES, noticeHours: NOTICE_HOURS,
@@ -86,15 +90,19 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
 
   // The soonest free time for each service. Worked out once, then kept until something changes.
   let soonest: { until: number; body: object } | null = null;
-  engine.bus.on('changed', () => { soonest = null; });
+  let edition = 0;
+  engine.bus.on('changed', () => { soonest = null; edition++; });
   app.get('/api/next', async (_req, res) => {
     if (!soonest || soonest.until < engine.now()) {
+      const mine = edition;
       const [[shop], services] = await Promise.all([db.query('SELECT tz FROM shop'), db.query('SELECT id FROM services WHERE active ORDER BY id')]);
       const from = DateTime.fromMillis(engine.now(), { zone: shop!.tz }).toISODate()!;
       const next = await Promise.all(services.map(async (s) => {
         const { days } = await engine.slots({ serviceId: s.id, staffId: 0, from, days: 14 });
         return { serviceId: s.id, slot: days.flatMap((d) => d.slots)[0] ?? null };
       }));
+      // Something may have changed while this was being worked out. Then it isn't worth keeping.
+      if (mine !== edition) return void res.json({ next });
       soonest = { until: engine.now() + 60_000, body: { next } };
     }
     res.json(soonest.body);
@@ -107,7 +115,7 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
     listeners++;
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     res.write('retry: 4000\n\n');
-    const tell = () => res.write('data: changed\n\n');
+    const tell = (what = 'booking') => res.write(`data: ${what}\n\n`);
     const beat = setInterval(() => res.write(': still here\n\n'), 25_000);
     engine.bus.on('changed', tell);
     req.on('close', () => {
@@ -179,7 +187,7 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
   // ---- built-in test checkout --------------------------------------------
   const demoPayment = async (ref: unknown) => {
     const [p] = await db.query(
-      `SELECT p.*, b.status AS booking_status, b.hold_until, b.starts_at, b.price, b.staff_id, t.name AS staff, s.name AS service, s.minutes, shop.name AS shop, shop.currency FROM payments p
+      `SELECT p.*, b.status AS booking_status, b.hold_until, b.starts_at, b.price, b.staff_id, t.name AS staff, s.name AS service, (extract(epoch FROM b.ends_at - b.starts_at) / 60)::int AS minutes, shop.name AS shop, shop.currency FROM payments p
        JOIN bookings b ON b.id = p.booking_id JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id CROSS JOIN shop WHERE p.provider = 'demo' AND p.provider_ref = $1`, [String(ref)]);
     if (!p || p.url === '') throw new Problem(404, 'not_found', 'We couldn’t find that payment.');
     return { ...p, back: `/booking/${p.booking_id}/${engine.sign(p.booking_id)}` } as Record<string, any>;
@@ -199,21 +207,27 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
   app.post('/api/demo/race', limit(6), async (_req, res) => {
     if (!config.demo) throw new Problem(404, 'not_found', 'Not found.');
     const from = DateTime.fromMillis(engine.now(), { zone: 'utc' }).plus({ days: 2 }).toISODate()!;
-    const { days } = await engine.slots({ serviceId: 1, staffId: 0, from, days: 14 });
-    const slot = days.flatMap((d) => d.slots).at(0);
-    if (!slot) throw new Problem(409, 'full', 'The demo diary is full. It resets every day.');
-    const staffId = slot.staff[0]!;
+    let serviceId = 0;
+    let slot: { start: string; staff: number[] } | undefined;
+    for (const s of await db.query('SELECT id FROM services WHERE active ORDER BY id')) {
+      serviceId = s.id;
+      slot = (await engine.slots({ serviceId, staffId: 0, from, days: 14 })).days.flatMap((d) => d.slots)[0];
+      if (slot) break;
+    }
+    const time = slot;
+    if (!time) throw new Problem(409, 'full', 'The demo diary is full. It resets every day.');
+    const staffId = time.staff[0]!;
     const began = performance.now();
     const results = await Promise.all(
       Array.from({ length: 50 }, async (_, i) => {
         const outcome = await engine
-          .book({ serviceId: 1, staffId, start: slot.start, name: people[i % people.length]!, email: `racer${i}@example.com`, phone: '', note: '', requestKey: crypto.randomUUID() })
+          .book({ serviceId, staffId, start: time.start, name: people[i % people.length]!, email: `racer${i}@example.com`, phone: '', note: '', requestKey: crypto.randomUUID() })
           .then((b) => b.id, (e) => { if (e instanceof Problem && e.code === 'taken') return null; throw e; });
         return { id: outcome, ms: Math.round(performance.now() - began) };
       }),
     );
     for (const r of results) if (r.id) await engine.cancel(r.id, 'shop');
-    res.json({ start: slot.start, staffId, results: results.map((r) => ({ won: Boolean(r.id), ms: r.ms })) });
+    res.json({ start: time.start, staffId, results: results.map((r) => ({ won: Boolean(r.id), ms: r.ms })) });
   });
 
   // ---- admin -------------------------------------------------------------
@@ -278,6 +292,7 @@ export function createApp(engine: Engine, stripe?: Stripe, options: { limits?: b
     await engine.unblock(bookingId(req));
     res.json({ ok: true });
   });
+  admin.use(settingsRoutes(engine));
   app.use('/api/admin', admin);
 
   // A free scheduler can call this while the host would otherwise be asleep.

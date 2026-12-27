@@ -14,6 +14,11 @@ CREATE TABLE IF NOT EXISTS staff (
   title text NOT NULL
 );
 
+-- Added with the settings page, so older databases gain them on the next start.
+ALTER TABLE shop ADD COLUMN IF NOT EXISTS settings_at timestamptz;   -- last change made on the settings page
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+CREATE SEQUENCE IF NOT EXISTS catalogue_ids START 100;               -- ids are never reused, so an old page can't book the wrong thing
+
 CREATE TABLE IF NOT EXISTS hours (
   staff_id int NOT NULL REFERENCES staff ON DELETE CASCADE,
   weekday int NOT NULL CHECK (weekday BETWEEN 1 AND 7),

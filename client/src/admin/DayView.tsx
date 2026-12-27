@@ -30,8 +30,9 @@ export function DayView({ day, items, staff, hours, load, openId, onOpen, onEmpt
   const suppress = useRef(false);
   const weekday = new Date(`${day}T00:00Z`).getUTCDay() || 7;
   const mins = items.flatMap((b) => [f.minuteOfDay(b.startsAt), f.minuteOfDay(b.startsAt) + (+new Date(b.endsAt) - +new Date(b.startsAt)) / 60_000]);
-  const top = Math.floor(Math.min(...hours.map((h) => h.opens), ...mins) / 60) * 60;
-  const bottom = Math.min(1440, Math.ceil(Math.max(...hours.map((h) => h.closes), ...mins) / 60) * 60);
+  const edges = [...hours.flatMap((h) => [h.opens, h.closes]), ...mins];
+  const top = edges.length ? Math.floor(Math.min(...edges) / 60) * 60 : 540;
+  const bottom = edges.length ? Math.min(1440, Math.ceil(Math.max(...edges) / 60) * 60) : 1080;
   const now = f.today() === day ? f.minuteOfDay(new Date()) : -1;
 
   const where = (e: PointerEvent, grab: number) => {
@@ -72,7 +73,7 @@ export function DayView({ day, items, staff, hours, load, openId, onOpen, onEmpt
   };
 
   return (
-    <div className="dayview" ref={grid}>
+    <div className="dayview" ref={grid} style={{ '--people': staff.length } as any} {...(staff.length > 3 && { tabIndex: 0, role: 'region', 'aria-label': 'Diary, scrolls sideways' })}>
       <div className="lanes heads">
         <span />
         {staff.map((s) => {

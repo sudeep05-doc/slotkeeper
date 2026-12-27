@@ -5,13 +5,15 @@ import { addDays, dayPart, minutesText, useFormat } from '../format';
 import { Face, Icon, Logo, Portrait } from '../Art';
 import { DayView, type Item } from './DayView';
 import { Details } from './Details';
+import { Settings } from './Settings';
 
 export default function Admin() {
   const f = useFormat();
   const [day, setDay] = useState(f.today);
   const [data, setData] = useState<any>(null);
   const [out, setOut] = useState(false);
-  const [tab, setTab] = useState<'diary' | 'emails'>('diary');
+  const [tab, setTab] = useState<'diary' | 'emails' | 'settings'>('diary');
+  const [visited, setVisited] = useState(false);
   const [view, setView] = useState<'day' | 'week'>('day');
   const [open, setOpen] = useState<string | null>(null);
   const [blocking, setBlocking] = useState<{ staffId: number; at: number } | null>(null);
@@ -59,6 +61,9 @@ export default function Admin() {
   const shown = items.filter((b) => f.dayOf(b.startsAt) === day);
   const selected = items.find((b) => b.id === open);
   const g = data.figures;
+  // People who have left still show on days they worked.
+  const working = data.staff.filter((s: any) => s.active);
+  const lanes = data.staff.filter((s: any) => s.active || shown.some((b) => b.staffId === s.id));
   const week = Array.from({ length: 7 }, (_, i) => addDays(data.start, i));
   const step = view === 'day' ? 1 : 7;
 
@@ -69,17 +74,20 @@ export default function Admin() {
         <nav aria-label="Owner pages">
           <button aria-pressed={tab === 'diary'} onClick={() => setTab('diary')}><Icon name="calendar" />Diary</button>
           <button aria-pressed={tab === 'emails'} onClick={() => setTab('emails')}><Icon name="mail" />Emails</button>
+          <button aria-pressed={tab === 'settings'} onClick={() => { setTab('settings'); setVisited(true); }}><Icon name="sliders" />Settings</button>
         </nav>
-        {f.demo && <p className="rail-note">Everyone trying the demo shares this diary. Names are made up, and it resets daily.</p>}
+        {f.demo && tab !== 'settings' && <p className="rail-note">Everyone trying the demo shares this diary. Names are made up, and it resets daily.</p>}
         <button className="rail-out" onClick={async () => { await api('/admin/logout', {}); setOut(true); setData(null); }}><Icon name="out" />Sign out</button>
       </header>
       <main id="main">
-        {tab === 'emails' ? <Emails /> : (
+        {/* Stays in place once opened, so half-finished changes survive a look at the diary. */}
+        {visited && <div className="settings" hidden={tab !== 'settings'}><Settings say={(text, bad) => setToast({ text, bad })} onVisit={visit} onOut={() => setOut(true)} /></div>}
+        {tab === 'emails' ? <Emails /> : tab === 'diary' && (
           <>
             <div className="desk-top">
               <h1>{view === 'day' ? <><span className="near">{/Today|Tomorrow/.test(f.nearDay(atMinute(day, 720, f.shop.tz))) ? `${f.nearDay(atMinute(day, 720, f.shop.tz))}, ` : ''}</span>{dayPart(day, { weekday: 'long', day: 'numeric', month: 'long' })}</> : `${dayPart(data.start, { day: 'numeric', month: 'long' })} to ${dayPart(addDays(data.start, 6), { day: 'numeric', month: 'long' })}`}</h1>
               <Search onPick={visit} />
-              <button className="btn" onClick={() => { setView('day'); setBlocking({ staffId: data.staff[0].id, at: 780 }); setOpen(null); }}>Block time</button>
+              <button className="btn" onClick={() => { setView('day'); setBlocking({ staffId: working[0].id, at: 780 }); setOpen(null); }}>Block time</button>
             </div>
             <dl className="figures" aria-label="This week">
               <div><dt>Appointments this week</dt><dd>{g.appointments}</dd></div>
@@ -108,11 +116,11 @@ export default function Admin() {
             </div>
             {view === 'week' ? <WeekView days={week} items={items} staff={data.staff} onOpen={(b) => visit(f.dayOf(b.startsAt), b.id)} onDay={(d) => visit(d)} /> : (
               <div className={`diary ${selected || blocking ? 'with-panel' : ''}`}>
-                <DayView day={day} items={shown} staff={data.staff} hours={data.hours} load={g.byStaff} openId={open}
+                <DayView day={day} items={shown} staff={lanes} hours={data.hours} load={g.byStaff} openId={open}
                   onOpen={(id) => { setOpen(id); setBlocking(null); }} onEmpty={(staffId, at) => { setBlocking({ staffId, at }); setOpen(null); }}
                   onMove={(b, start, staffId) => act(api(`/admin/bookings/${b.id}/move`, { start, staffId }), `${b.name} moved to ${f.time(start)}`)} />
-                {selected && <Details key={selected.id} b={selected} staff={data.staff} act={act} onClose={() => setOpen(null)} />}
-                {blocking && <Block key={`${blocking.staffId}/${blocking.at}`} day={day} first={blocking} staff={data.staff} act={act} onClose={() => setBlocking(null)} />}
+                {selected && <Details key={selected.id} b={selected} staff={working} act={act} onClose={() => setOpen(null)} />}
+                {blocking && <Block key={`${blocking.staffId}/${blocking.at}`} day={day} first={blocking} staff={working} act={act} onClose={() => setBlocking(null)} />}
               </div>
             )}
           </>

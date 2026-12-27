@@ -13,18 +13,27 @@ npm install
 npm run start:local
 ```
 
-Open http://localhost:8787 to book in three steps (service, time, pay), `/admin` for the owner's diary with its day view, week view and customer search, and `/race` to try to double-book it.
+Open http://localhost:8787 to book in three steps (service, time, pay), `/admin` for the owner's diary with its day view, week view, customer search and settings, and `/race` to try to double-book it.
 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Development servers that reload as you edit (http://localhost:5173) |
-| `npm test` | 36 tests, including races on a real PostgreSQL server that it starts and removes |
+| `npm test` | 52 tests, including races on a real PostgreSQL server that it starts and removes |
 | `npm run check` | Type checking |
 | `npm run build` then `npm start` | Production build, one server for site and API |
 
 ## How a slot is protected
 
 Checking that a time is free and then saving a booking leaves a gap in which someone else can do the same. Here PostgreSQL itself refuses overlapping bookings for one person, using an exclusion constraint in [`server/schema.sql`](server/schema.sql). With that rule removed, 200 simultaneous requests double-booked the slot. With it, exactly one wins.
+
+## Changing settings safely
+
+The owner can edit services, prices, the team and working hours while customers are booking.
+
+- Every booking keeps the price, length and person it was made with, even if it is moved later.
+- A customer who was shown an old price is asked to look again before anything is saved.
+- Someone with upcoming bookings can't be removed, and bookings left outside new hours are listed for the owner.
+- Bookings share a lock that settings changes take alone, so the two can't cross. A test pauses a booking halfway to prove it.
 
 ## What happens to the money
 
@@ -51,10 +60,10 @@ A free host sleeps when nobody visits, and reminders wait until it wakes. A free
 
 ## Demo mode
 
-`DEMO_MODE=1` (the default) opens the owner's diary to everyone, resets the data daily and never sends email. Because the diary is public, what visitors type is never stored: bookings are saved under sample names. Set `DEMO_MODE=0` with an admin email and password to run it privately.
+`DEMO_MODE=1` (the default) opens the owner's diary to everyone, resets the data daily and never sends email. Because the diary is public, what visitors type is never stored: bookings are saved under sample names, and new services and people are named from a list. Sample settings return an hour after the last change. Set `DEMO_MODE=0` with an admin email and password to run it privately.
 
 ## Known limits
 
 - One studio per installation, and one server process: live updates don't pass between servers.
-- Staff, services and opening hours are changed in the database, not on a settings page.
+- Opening hours repeat every week. A holiday is entered by blocking time for each person.
 - Stripe's signature checks are tested, but the live connection to Stripe's test mode has not been tried with real test keys. The same goes for Neon, Brevo and Render.
